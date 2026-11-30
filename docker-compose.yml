@@ -1,0 +1,65 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${DB_USER:-ngalg}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Задайте DB_PASSWORD в .env}
+      POSTGRES_DB: ${DB_NAME:-ngalg_db}
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - ngalg_pg_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${DB_USER:-ngalg} -d ${DB_NAME:-ngalg_db}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - ngalg_redis_data:/data
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    # На сервере API_IMAGE задаётся деплоем (тег sha); локально собирается из Dockerfile
+    image: ${API_IMAGE:-ngalg-backend:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      # За reverse proxy задайте API_BIND=127.0.0.1, чтобы API не был доступен напрямую
+      - '${API_BIND:-0.0.0.0}:${PORT:-3000}:3000'
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  migrate:
+    image: ${MIGRATE_IMAGE:-ngalg-backend-migrate:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: migrate
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ['tools']
+    restart: 'no'
+
+volumes:
+  ngalg_pg_data:
+  ngalg_redis_data:

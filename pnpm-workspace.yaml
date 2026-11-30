@@ -1,0 +1,29 @@
+allowBuilds:
+  '@parcel/watcher': true
+  '@prisma/engines': true
+  '@scarf/scarf': true
+  '@swc/core': true
+  prisma: true
+  unrs-resolver: true
+
+# Принудительные версии транзитивных зависимостей с уязвимостями (pnpm audit --prod).
+# Убирать по одной, когда родительский пакет сам подтянет исправленную версию:
+# проверка — pnpm why <пакет> и pnpm audit --prod.
+overrides:
+  # express 5 (через @nestjs/platform-express): DoS при сжатом теле запроса
+  body-parser: '>=2.4.0 <3'
+  qs: '>=6.16.1 <7'
+  # @nestjs/platform-express: DoS через fileFilter
+  multer: '>=2.5.0 <3'
+  # jsdom (санитайзер HTML на сервере): DoS, обход проверки TLS, отравление кэша
+  undici: '>=8.12.2 <9'
+  source-map-js: '>=1.2.2 <2'
+  # Prisma CLI и Sentry: ajv -> fast-uri
+  fast-uri: '>=3.1.9 <4'
+  # Prisma CLI: драйвер MySQL в проекте не используется, но лежит в дереве прод-зависимостей
+  mysql2: '>=3.23.1 <4'
+  # @prisma/config: мажорное обновление 7 -> 8 — после pnpm install проверить pnpm prisma generate
+  deepmerge-ts: '>=8.0.0 <9'
+
+  # GHSA-7589-6fvf-x4pw: patched Effect 3.x
+  effect: '>=3.22.1 <4'

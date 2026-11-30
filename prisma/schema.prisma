@@ -1,0 +1,724 @@
+generator client {
+  provider     = "prisma-client-js"
+  output       = "../node_modules/.prisma/client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum AuthProvider {
+  GOOGLE
+  GITHUB
+  YANDEX
+}
+
+enum ArticleStatus {
+  DRAFT
+  ARCHIVED
+  PUBLISHED
+}
+
+enum ArticleLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum ArticleTag {
+  THEORY
+  COMPONENT
+  EXAMPLE
+  ALGORITHM
+  STRUCTURE
+  ARCHITECTURE
+  PATTERNS
+}
+
+// Тип статьи боковой панели = префикс кода: Гл / Шп / Ал / Зд
+enum ArticleKind {
+  GLOSSARY
+  CHEATSHEET
+  ALGORITHM
+  INTERVIEW_TASK
+}
+
+// P1 — к запуску курса, P2 — вместе с модулем первого урока статьи, P3 — по запросам
+enum ArticlePriority {
+  P1
+  P2
+  P3
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+// PUBLISHED — виден всем; DELETED — удалён автором; HIDDEN — скрыт администратором.
+// Удаление «мягкое»: у удалённого комментария с ответами ветка остаётся на месте.
+enum CommentStatus {
+  PUBLISHED
+  DELETED
+  HIDDEN
+}
+
+// Премодерация: новый или изменённый отзыв — PENDING, публично виден только PUBLISHED
+enum ReviewStatus {
+  PENDING
+  PUBLISHED
+  HIDDEN
+}
+
+enum NotificationType {
+  COMMENT_REPLY
+}
+
+model Section {
+  id String @id @default(uuid())
+  title String @unique
+  orderIndex Int @default(0)
+  categories Category[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("sections")
+}
+
+model Category {
+  id String @id @default(uuid())
+  title String
+  sectionId String
+  orderIndex Int @default(0)
+  section Section @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  articles Article[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([title, sectionId])
+  @@index([sectionId])
+  @@map("categories")
+}
+
+model User {
+  id String @id @default(uuid())
+  // Почты нет: пользователь находится по аккаунту провайдера (accounts)
+  passwordHash String?
+  role Role @default(USER)
+  accounts Account[]
+  profile Profile?
+  articles Article[]
+  courseAccess CourseAccess[]
+  ownedCourses Course[] @relation("CourseOwner")
+  lessonProgress UserLessonProgress[]
+  refreshTokens RefreshToken[]
+  lessonViews LessonView[]
+  articleViews ArticleView[]
+  lessonLikes LessonLike[]
+  articleLikes ArticleLike[]
+  comments LessonComment[]
+  commentLikes CommentLike[]
+  notifications Notification[] @relation("NotificationRecipient")
+  notificationsCaused Notification[] @relation("NotificationActor")
+  courseReviews CourseReview[]
+  certificates Certificate[]
+  playbackPositions LessonPlaybackPosition[]
+  newsletterSubscriptions NewsletterSubscriber[]
+  supportTickets SupportTicket[]
+  consents UserConsent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("users")
+}
+
+// Какое согласие дано: на обработку ПДн (ст. 9 152-ФЗ). Новые виды (распространение,
+// рассылка) добавляются значениями enum, когда включат соответствующие функции
+enum ConsentKind {
+  PERSONAL_DATA
+}
+
+// Доказательство согласия: какая редакция документа принята, когда и с какого устройства.
+// version — дата редакции на сайте (LEGAL_VERSION фронтенда, например «2026-10-29»).
+// Одна строка на пару «вид + редакция»: повторный вход с той же редакцией ничего не пишет.
+// Удаляется вместе с аккаунтом: удаление аккаунта и есть отзыв согласия
+model UserConsent {
+  id String @id @default(uuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind ConsentKind
+  version String
+  ip String?
+  userAgent String?
+  acceptedAt DateTime @default(now())
+
+  @@unique([userId, kind, version])
+  @@map("user_consents")
+}
+
+model RefreshToken {
+  id String @id @default(uuid())
+  tokenHash String @unique
+  familyId String @default(uuid())
+  usedAt DateTime?
+  userId String
+  userAgent String?
+  ip String?
+  expiresAt DateTime
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model Account {
+  id String @id @default(uuid())
+  userId String
+  provider AuthProvider
+  providerId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Когда способ входа привязан: самый ранний аккаунт пользователя — способ регистрации
+  // (аналитика «регистрации по способу входа»)
+  createdAt DateTime @default(now())
+
+  @@unique([provider, providerId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Profile {
+  id String @id @default(uuid())
+  userId String @unique
+  username String @unique
+  firstName String?
+  lastName String?
+  avatarUrl String?
+  bio String?
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("profiles")
+}
+
+model Article {
+  id String @id @default(uuid())
+  slug String @unique
+  title String
+  leadText String
+  description String
+  problemId String?
+  authorId String
+  categoryId String
+  status ArticleStatus @default(DRAFT)
+  level ArticleLevel
+  coverImage Json?
+  readingTimeMinutes Int
+  seo Json
+  blocks Json
+  // Код статьи (Гл-08) хранится парой, а не строкой: формат кода нельзя нарушить.
+  // Оба поля NULL — статья без кода (вне боковой панели). CHECK в миграции
+  // запрещает заполнить только одно из них и номер вне 1..99.
+  kind ArticleKind?
+  kindNumber Int?
+  priority ArticlePriority?
+  // Счётчики вовлечённости ведут триггеры БД на article_views / article_likes
+  // (миграция engagement): увеличение атомарно в той же транзакции, что и вставка строки
+  viewsCount Int @default(0)
+  likesCount Int @default(0)
+  author User @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  lessons ArticleLesson[]
+  views ArticleView[]
+  likes ArticleLike[]
+  tags ArticleTag[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Покрывают список (status + сортировка) и навигацию/фильтр по категории;
+  // одиночные индексы categoryId/status поглощены префиксами составных
+  @@index([status, createdAt(sort: Desc)])
+  @@index([categoryId, status, createdAt])
+  @@index([authorId])
+  // NULL ≠ NULL в уникальном индексе PostgreSQL: статей без кода может быть сколько угодно
+  @@unique([kind, kindNumber])
+  @@map("articles")
+}
+
+enum CourseStatus {
+  DRAFT
+  PENDING_REVIEW
+  PUBLISHED
+  REJECTED
+}
+
+model Course {
+  id String @id @default(uuid())
+  slug String @unique
+  title String
+  description String
+  isPublished Boolean @default(false)
+  status CourseStatus @default(DRAFT)
+  // Цена в копейках (RUB); 0 — без стоимости.
+  priceMinor Int @default(0)
+  ownerId String?
+  owner User? @relation("CourseOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  sections CourseSection[]
+  lessons Lesson[]
+  access CourseAccess[]
+  reviews CourseReview[]
+  certificates Certificate[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isPublished])
+  @@index([status])
+  @@index([ownerId])
+  @@map("courses")
+}
+
+// Секция курса = модуль силлабуса (00 · Старт … 15 · Собеседования)
+model CourseSection {
+  id String @id @default(uuid())
+  courseId String
+  title String
+  slug String
+  orderIndex Int @default(0)
+  // Диапазон сквозных номеров уроков модуля, включительно (02 · Signals → 23..34).
+  // Источник правды для вычисления модуля урока. Nullable до заполнения seed'ом;
+  // CHECK и EXCLUDE в миграции запрещают перевёрнутые и пересекающиеся диапазоны.
+  lessonFrom Int?
+  lessonTo Int?
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessons Lesson[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([courseId, slug]) // префикс courseId покрывает поиск по курсу
+  @@map("course_sections")
+}
+
+model Lesson {
+  id String @id @default(uuid())
+  courseId String
+  // Модуль урока. Не выбирается вручную: сервер вычисляет его по sequenceOrder
+  // и диапазонам модулей (resolveModule) при каждой записи урока или диапазонов.
+  sectionId String?
+  title String
+  videoUrl String?
+  description String?
+  block Json?
+  durationSeconds Int @default(0)
+  isFree Boolean @default(false)
+  hasCodeEditor Boolean @default(false)
+  // Сквозной номер урока в курсе (1..172) — от него зависит модуль, поэтому уникален
+  sequenceOrder Int @default(0)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  section CourseSection? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  progress UserLessonProgress[]
+  articles ArticleLesson[]
+  // Счётчики ведут триггеры БД: просмотры — уникальные пользователи (без админов),
+  // комментарии — только опубликованные, включая ответы
+  viewsCount Int @default(0)
+  likesCount Int @default(0)
+  commentsCount Int @default(0)
+  views LessonView[]
+  likes LessonLike[]
+  comments LessonComment[]
+  notifications Notification[]
+  playbackPositions LessonPlaybackPosition[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sectionId])
+  // Уникальный индекс заменил обычный (courseId, sequenceOrder): та же сортировка
+  // уроков курса, плюс запрет двух «уроков 28» в одном курсе
+  @@unique([courseId, sequenceOrder])
+  @@map("lessons")
+}
+
+// Связь «статья ↔ урок» (M:N): Гл-10 привязана к урокам 32 и 78.
+// Единственный источник правды и для колонки «Статьи» силлабуса, и для уроков статьи;
+// модули статьи и агрегаты по модулям вычисляются из неё, а не хранятся.
+model ArticleLesson {
+  articleId String
+  lessonId String
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@id([articleId, lessonId]) // PK покрывает «уроки статьи»
+  @@index([lessonId]) // «статьи урока» и FK-каскад при удалении урока
+  @@map("article_lessons")
+}
+
+model CourseAccess {
+  userId String
+  courseId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@id([userId, courseId])
+  @@index([courseId])
+  @@map("course_access")
+}
+
+model UserLessonProgress {
+  userId String
+  lessonId String
+  isCompleted Boolean @default(false)
+  completedAt DateTime?
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@id([userId, lessonId]) // PK начинается с userId — отдельный индекс не нужен
+  @@index([lessonId]) // для FK-каскада при удалении урока и подсчёта прогресса по курсу
+  @@map("user_lesson_progress")
+}
+
+// ─── Вовлечённость (этап 6): просмотры, лайки, комментарии, уведомления ──────────
+// Просмотр и лайк — строка «пользователь × объект»: составной PK делает их уникальными,
+// повтор (INSERT … ON CONFLICT DO NOTHING) ничего не меняет. Гости не учитываются:
+// счётчик показывает реальных пользователей. Админов исключает домен, а не БД.
+
+// Засчитанный просмотр видеоурока: min(30 с, 25% длительности) реального воспроизведения
+model LessonView {
+  userId String
+  lessonId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  // Момент первого засчитанного просмотра
+  createdAt DateTime @default(now())
+
+  @@id([userId, lessonId]) // PK начинается с userId: «что смотрел пользователь»
+  @@index([lessonId]) // FK-каскад при удалении урока
+  @@map("lesson_views")
+}
+
+// Просмотр статьи засчитывается при открытии
+model ArticleView {
+  userId String
+  articleId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@id([userId, articleId])
+  @@index([articleId])
+  @@map("article_views")
+}
+
+model LessonLike {
+  userId String
+  lessonId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@id([userId, lessonId])
+  @@index([lessonId])
+  @@map("lesson_likes")
+}
+
+model ArticleLike {
+  userId String
+  articleId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@id([userId, articleId])
+  @@index([articleId])
+  @@map("article_likes")
+}
+
+// Комментарий под видеоуроком. Один уровень ответов, как на YouTube:
+// parentId — корень ветки (у корня null), replyToId — на какой комментарий ветки ответили
+// (упоминание автора и уведомление). Глубину и согласованность ветки проверяет триггер.
+model LessonComment {
+  id String @id @default(uuid())
+  lessonId String
+  // null — аккаунт автора удалён: комментарий остаётся «от удалённого пользователя»
+  authorId String?
+  parentId String?
+  replyToId String?
+  // У DELETED и HIDDEN текст стирается/скрывается; CHECK — 1..2000 символов у PUBLISHED
+  body String
+  status CommentStatus @default(PUBLISHED)
+  // Счётчики ведут триггеры: лайки, опубликованные ответы ветки
+  likesCount Int @default(0)
+  repliesCount Int @default(0)
+  editedAt DateTime?
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  author User? @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  parent LessonComment? @relation("CommentThread", fields: [parentId], references: [id], onDelete: Cascade)
+  replies LessonComment[] @relation("CommentThread")
+  replyTo LessonComment? @relation("CommentReplyTo", fields: [replyToId], references: [id], onDelete: SetNull)
+  repliedBy LessonComment[] @relation("CommentReplyTo")
+  likes CommentLike[]
+  notifications Notification[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Лента урока: корни по времени (parentId IS NULL) и ответы ветки — один индекс
+  @@index([lessonId, parentId, createdAt])
+  @@index([parentId, createdAt])
+  @@index([authorId])
+  @@index([replyToId])
+  @@map("lesson_comments")
+}
+
+model CommentLike {
+  userId String
+  commentId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  comment LessonComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@id([userId, commentId])
+  @@index([commentId])
+  @@map("comment_likes")
+}
+
+// Уведомление «вам ответили» (этап 10). Создаётся в той же транзакции, что и ответ
+model Notification {
+  id String @id @default(uuid())
+  userId String
+  type NotificationType
+  // Кто ответил; null — аккаунт удалён
+  actorId String?
+  commentId String?
+  lessonId String
+  readAt DateTime?
+  user User @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  actor User? @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  comment LessonComment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  // Колокольчик: непрочитанные пользователя, новые сверху
+  @@index([userId, readAt, createdAt(sort: Desc)])
+  @@index([commentId])
+  @@index([actorId])
+  @@index([lessonId])
+  @@map("notifications")
+}
+
+// Отзыв о курсе: один на пользователя и курс. CHECK на оценку 1–5 и текст — в миграции
+// 20261021090000_course_reviews (Prisma не описывает CHECK в схеме)
+model CourseReview {
+  id String @id @default(uuid())
+  courseId String
+  authorId String
+  rating Int
+  // '' — отзыв только оценкой
+  body String @default("")
+  status ReviewStatus @default(PENDING)
+  editedAt DateTime?
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([courseId, authorId])
+  @@index([courseId, status, createdAt(sort: Desc)])
+  @@index([courseId, status, rating])
+  @@index([authorId])
+  @@map("course_reviews")
+}
+
+// ─── Сертификаты (этап 13) ──────────────────────────────────────────────────────
+// Один сертификат на пользователя и курс, выдаётся после всех уроков. Имя получателя,
+// название курса и число уроков — снимок на момент выдачи. code — публичный код проверки
+// XXXX-XXXX-XXXX (CHECK в миграции); страница /certificates/:code открыта всем.
+model Certificate {
+  id String @id @default(uuid())
+  code String @unique
+  courseId String
+  userId String
+  recipientName String
+  courseTitle String
+  lessonsCount Int
+  issuedAt DateTime @default(now())
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, userId])
+  @@index([userId, issuedAt(sort: Desc)])
+  @@map("certificates")
+}
+
+// ─── «Продолжить с места» (этап 14) ─────────────────────────────────────────────
+// Последняя позиция видео пользователя в уроке. Строка на (пользователь, урок);
+// «продолжить курс» — самая свежая строка по updatedAt среди уроков курса.
+// updatedAt выставляет домен (часы инжектируются в тестах), а не @updatedAt.
+model LessonPlaybackPosition {
+  userId String
+  lessonId String
+  positionSeconds Int
+  // Длительность на момент сохранения: по ней видно, что урок досмотрен
+  durationSeconds Int?
+  updatedAt DateTime
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@id([userId, lessonId])
+  @@index([userId, updatedAt(sort: Desc)])
+  @@index([lessonId])
+  @@map("lesson_playback_positions")
+}
+
+// ─── Аналитика (этап 14) ────────────────────────────────────────────────────────
+// Сырые события без cookie, IP и User-Agent: посетитель — суточный HMAC-хэш.
+// Хранятся 180 дней (AnalyticsCleanupService). Админы и боты не пишутся.
+enum AnalyticsEventName {
+  PAGE_VIEW
+  LESSON_OPEN
+  VIDEO_START
+  VIDEO_COMPLETE
+  CERTIFICATE_DOWNLOAD
+  SHARE
+}
+
+// userId и lessonId — без FK: событие — история, оно не должно мешать удалению
+// пользователя или урока и не должно удаляться вместе с ними раньше срока хранения
+model AnalyticsEvent {
+  id BigInt @id @default(autoincrement())
+  name AnalyticsEventName
+  path String
+  lessonId String?
+  userId String?
+  visitorHash String
+  referrerHost String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([name, createdAt])
+  @@index([lessonId])
+  @@map("analytics_events")
+}
+
+// ─── Рассылка (этап 15) ─────────────────────────────────────────────────────────
+// Подписка с двойным подтверждением: PENDING → (ссылка из письма) → CONFIRMED.
+// Отписка — по ссылке с HMAC-подписью id (в каждом письме) или в один клик
+// (заголовок List-Unsubscribe-Post). Отписанных не удаляем: повторная подписка — снова
+// с подтверждением, а история согласия (consentAt / confirmedAt) остаётся.
+enum NewsletterStatus {
+  PENDING
+  CONFIRMED
+  UNSUBSCRIBED
+}
+
+model NewsletterSubscriber {
+  id String @id @default(uuid())
+  // Нормализованный (trim + lower case) — уникальность без учёта регистра
+  email String @unique
+  status NewsletterStatus @default(PENDING)
+  // ru | en | zh — язык служебных писем (подтверждение, подвал рассылки)
+  locale String
+  // Подписался вошедший пользователь; удаление аккаунта подписку не удаляет
+  userId String?
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  // sha256 токена из письма; сам токен не хранится
+  confirmTokenHash String? @unique
+  confirmTokenExpiresAt DateTime?
+  confirmationSentAt DateTime?
+  // Когда человек отправил форму (согласие) и когда подтвердил адрес
+  consentAt DateTime
+  confirmedAt DateTime?
+  unsubscribedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, id])
+  @@index([userId])
+  @@map("newsletter_subscribers")
+}
+
+enum NewsletterCampaignStatus {
+  SENDING
+  SENT
+  FAILED
+}
+
+// Выпуск рассылки. Отправка идёт в фоне по подтверждённым подписчикам в порядке id;
+// cursor — id последнего обработанного: после перезапуска сервера продолжаем с него.
+// lockedUntil — аренда: в нескольких инстансах выпуск отправляет только один.
+model NewsletterCampaign {
+  id String @id @default(uuid())
+  subject String
+  body String
+  status NewsletterCampaignStatus @default(SENDING)
+  recipientsTotal Int
+  sentCount Int @default(0)
+  failedCount Int @default(0)
+  cursor String?
+  lockedUntil DateTime?
+  lastError String?
+  // Автор — без FK: выпуск остаётся в истории и после удаления аккаунта
+  createdById String?
+  createdAt DateTime @default(now())
+  finishedAt DateTime?
+
+  @@index([status])
+  @@index([createdAt(sort: Desc)])
+  @@map("newsletter_campaigns")
+}
+
+// --- Обращения в поддержку ---
+
+enum SupportTicketCategory {
+  QUESTION
+  BUG
+  ACCOUNT
+  OTHER
+}
+
+// OPEN — ждёт ответа; ANSWERED — админ ответил (письмо ушло пользователю);
+// CLOSED — закрыто без ответа или после него. Ответ один: продолжение — новым обращением
+enum SupportTicketStatus {
+  OPEN
+  ANSWERED
+  CLOSED
+}
+
+// Обращение пользователя. Удаляется вместе с аккаунтом (персональные данные, 152-ФЗ)
+model SupportTicket {
+  id String @id @default(uuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category SupportTicketCategory
+  subject String
+  body String
+  // Язык интерфейса при отправке: на нём уходит письмо с ответом
+  locale String @default("ru")
+  status SupportTicketStatus @default(OPEN)
+  reply String?
+  repliedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, createdAt(sort: Desc)]) // «Мои обращения» в профиле
+  @@index([status, createdAt(sort: Desc)]) // админка: фильтр по статусу, новые сверху
+  @@map("support_tickets")
+}

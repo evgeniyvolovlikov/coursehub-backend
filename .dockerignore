@@ -1,0 +1,17 @@
+node_modules
+dist
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+*.md
+docs
+.husky
+coverage
+.vscode
+.idea
+test
+.github
+backups
+repomix-output.*

@@ -1,0 +1,41 @@
+# Еженедельные PR с обновлениями. Патчи и минорные версии сгруппированы,
+# чтобы не получать по PR на каждый пакет; мажорные приходят отдельно — их читать внимательно.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    # Мажорные версии пакетов — вручную и осознанно (ломающие изменения, миграции).
+    # Dependabot ведёт только минорные и патчи, сгруппированно.
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+    groups:
+      production:
+        dependency-type: production
+        update-types: [minor, patch]
+      development:
+        dependency-type: development
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /
+    # Node: только патчи и минорные внутри LTS (24). Мажорные — вручную и только на чётные LTS
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
